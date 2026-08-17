@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CanSat GCS — Mission Control</title>
+  
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Barlow:wght@300;400;600;700&family=Barlow+Condensed:wght@400;600;700&display=swap" rel="stylesheet">
+  
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <div id="header">
+    <div class="logo">CanSat <span>GCS</span></div>
+    <div id="mission-phase">STANDBY</div>
+    <div style="flex:1"></div>
+    <div style="font-family:var(--mono);font-size:11px;color:var(--text-dim);margin-right:16px">MET</div>
+    <div id="mission-clock">T+00:00:00</div>
+  </div>
+
+  <div id="controlbar">
+    <div class="ctrl-group">
+      <span class="ctrl-label">Telemetry</span>
+      <button class="btn-start" id="btn-start" onclick="startTelemetry()">▶ Start</button>
+      <button class="btn-stop btn-disabled" id="btn-stop" onclick="stopTelemetry()">■ Stop</button>
+    </div>
+    <div class="ctrl-group">
+      <span class="ctrl-label">Export</span>
+      <button class="btn-default" onclick="exportCSV()">⬇ CSV</button>
+      <button class="btn-default" onclick="exportGraph()">⬇ Graph</button>
+    </div>
+    <div class="ctrl-group">
+      <span class="ctrl-label">System</span>
+      <button class="btn-default" onclick="syncTime()">⊙ Sync Time</button>
+      <button class="btn-default" onclick="resetPackets()">↺ Reset Packets</button>
+    </div>
+    <div id="cmd-status">[ SYSTEM READY — AWAITING TELEMETRY ]</div>
+  </div>
+
+  <div id="error-bar">
+    <span class="err-label">Error Code</span>
+    <div class="err-code-box">
+      <div class="err-digit" id="e0">0</div>
+      <div class="err-digit" id="e1">0</div>
+      <div class="err-digit" id="e2">0</div>
+      <div class="err-digit" id="e3">0</div>
+    </div>
+    <div class="err-conditions">
+      <div class="err-cond" id="ec0">Descent ✓</div>
+      <div class="err-cond" id="ec1">GPS ✓</div>
+      <div class="err-cond" id="ec2">Payload Sep ✓</div>
+      <div class="err-cond" id="ec3">Parachute ✓</div>
+    </div>
+    <div style="margin-left:auto;font-family:var(--mono);font-size:11px;color:var(--text-dim)">
+      PKT# <span id="pkt-count" style="color:var(--accent)">0</span>
+      &nbsp;|&nbsp; RSSI <span id="rssi-val" style="color:var(--accent)">--</span> dBm
+    </div>
+  </div>
+
+  <div id="main">
+
+    <div class="panel" style="grid-row: span 2;">
+      <div class="panel-title">Telemetry</div>
+      <div class="panel-body" style="overflow-y:auto;">
+        <div class="telem-section">
+          <div class="telem-section-title">Container</div>
+          <div class="telem-row"><span class="telem-key">Team ID</span><span class="telem-val" id="t-teamid">1234</span></div>
+          <div class="telem-row"><span class="telem-key">Mission Time</span><span class="telem-val" id="t-mtime">--</span></div>
+          <div class="telem-row"><span class="telem-key">Packet Count</span><span class="telem-val" id="t-pktcnt">0</span></div>
+          <div class="telem-row"><span class="telem-key">Mode</span><span class="telem-val" id="t-mode">IDLE</span></div>
+          <div class="telem-row"><span class="telem-key">State</span><span class="telem-val" id="t-state">PRE-LAUNCH</span></div>
+          <div class="telem-row"><span class="telem-key">Altitude</span><span class="telem-val" id="t-alt">0.0</span><span class="telem-unit">m</span></div>
+          <div class="telem-row"><span class="telem-key">Temp</span><span class="telem-val" id="t-temp">--</span><span class="telem-unit">°C</span></div>
+          <div class="telem-row"><span class="telem-key">Pressure</span><span class="telem-val" id="t-pres">--</span><span class="telem-unit">kPa</span></div>
+          <div class="telem-row"><span class="telem-key">Voltage</span><span class="telem-val" id="t-volt">--</span><span class="telem-unit">V</span></div>
+          <div class="telem-row"><span class="telem-key">GPS Lat</span><span class="telem-val" id="t-lat">--</span></div>
+          <div class="telem-row"><span class="telem-key">GPS Lon</span><span class="telem-val" id="t-lon">--</span></div>
+          <div class="telem-row"><span class="telem-key">GPS Alt</span><span class="telem-val" id="t-galt">--</span><span class="telem-unit">m</span></div>
+          <div class="telem-row"><span class="telem-key">GPS Sats</span><span class="telem-val" id="t-sats">--</span></div>
+          <div class="telem-row"><span class="telem-key">Descent Rate</span><span class="telem-val" id="t-drate">--</span><span class="telem-unit">m/s</span></div>
+        </div>
+        <div class="telem-section">
+          <div class="telem-section-title">Payload</div>
+          <div class="telem-row"><span class="telem-key">Temp</span><span class="telem-val" id="p-temp">--</span><span class="telem-unit">°C</span></div>
+          <div class="telem-row"><span class="telem-key">Pressure</span><span class="telem-val" id="p-pres">--</span><span class="telem-unit">kPa</span></div>
+          <div class="telem-row"><span class="telem-key">Voltage</span><span class="telem-val" id="p-volt">--</span><span class="telem-unit">V</span></div>
+          <div class="telem-row"><span class="telem-key">Roll</span><span class="telem-val" id="p-roll">--</span><span class="telem-unit">°</span></div>
+          <div class="telem-row"><span class="telem-key">Pitch</span><span class="telem-val" id="p-pitch">--</span><span class="telem-unit">°</span></div>
+          <div class="telem-row"><span class="telem-key">Yaw</span><span class="telem-val" id="p-yaw">--</span><span class="telem-unit">°</span></div>
+          <div class="telem-row"><span class="telem-key">Separation</span><span class="telem-val" id="p-sep" style="color:var(--warn)">NOT SEP</span></div>
+          <div class="telem-row"><span class="telem-key">Chute Deploy</span><span class="telem-val" id="p-chute" style="color:var(--ok)">INACTIVE</span></div>
+        </div>
+      </div>
+      <div class="pkt-info">
+        <span class="pkt-cell">RX <span id="rx-pkt">0</span></span>
+        <span class="pkt-cell">ERR <span id="err-pkt">0</span></span>
+      </div>
+    </div>
+
+    <div id="center-col">
+      <div id="graphs-area">
+        <div class="chart-wrap">
+          <div class="chart-label">Altitude</div>
+          <div class="chart-val-big"><span id="cv-alt">0.0</span> m</div>
+          <canvas class="chart-canvas" id="chart-alt"></canvas>
+        </div>
+        <div class="chart-wrap">
+          <div class="chart-label">Pressure</div>
+          <div class="chart-val-big"><span id="cv-pres">101.3</span> kPa</div>
+          <canvas class="chart-canvas" id="chart-pres"></canvas>
+        </div>
+        <div class="chart-wrap">
+          <div class="chart-label">Temperature</div>
+          <div class="chart-val-big"><span id="cv-temp">25.0</span> °C</div>
+          <canvas class="chart-canvas" id="chart-temp"></canvas>
+        </div>
+        <div class="chart-wrap">
+          <div class="chart-label">Descent Rate / Battery</div>
+          <div style="display:flex;gap:12px">
+            <div class="chart-val-big" style="font-size:13px"><span id="cv-drate">0.0</span> m/s</div>
+            <div class="chart-val-big" style="font-size:13px;color:var(--warn)"><span id="cv-volt">3.7</span> V</div>
+          </div>
+          <canvas class="chart-canvas" id="chart-drate"></canvas>
+        </div>
+      </div>
+
+      <div id="map-container">
+        <div id="map-title">GPS Tracking Map</div>
+        <div id="map"></div>
+        <div class="gps-coords">
+          <div class="gps-item"><label>LAT</label><span id="map-lat">28.6139</span></div>
+          <div class="gps-item"><label>LON</label><span id="map-lon">77.2090</span></div>
+          <div class="gps-item"><label>ALT</label><span id="map-alt">0.0</span> m</div>
+          <div class="gps-item"><label>DIST</label><span id="map-dist">0.0</span> m</div>
+        </div>
+      </div>
+    </div>
+
+    <div id="right-col" style="grid-row: span 2;">
+      <div class="panel">
+        <div class="panel-title">Mission Control</div>
+        <div class="mission-btn-row">
+          <button class="btn-default mission-btn" onclick="cmdSeparate()">Manual Separation</button>
+          <button class="btn-warn mission-btn" onclick="cmdParachute()">Emergency Parachute</button>
+          <button class="btn-danger mission-btn" onclick="cmdRedundant()">Redundant Activation</button>
+          <button class="btn-default mission-btn" onclick="cmdAbort()">Abort Mission</button>
+        </div>
+        <div class="exec-log" id="exec-log">
+          <span style="color:var(--text-dim)">// Command log</span>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title">Orientation</div>
+        <div id="orient-canvas-wrap">
+          <canvas id="orient-canvas" width="220" height="140"></canvas>
+          <div class="orient-vals">
+            <div class="orient-cell">
+              <div class="orient-cell-label">Roll</div>
+              <div class="orient-cell-val" id="ov-roll">0°</div>
+            </div>
+            <div class="orient-cell">
+              <div class="orient-cell-label">Pitch</div>
+              <div class="orient-cell-val" id="ov-pitch">0°</div>
+            </div>
+            <div class="orient-cell">
+              <div class="orient-cell-label">Yaw</div>
+              <div class="orient-cell-val" id="ov-yaw">0°</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-title">Live Camera</div>
+        <div id="video-wrap">
+          <video id="live-video" autoplay muted playsinline></video>
+          <div class="video-controls">
+            <select id="camera-select"></select>
+            <div class="video-status" id="video-status">OFFLINE</div>
+          </div>
+          <div style="display:flex;gap:6px">
+            <button class="btn-start" style="flex:1" onclick="startCamera()">▶ Stream</button>
+            <button class="btn-stop" style="flex:1" onclick="stopCamera()">■ Stop</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="bottom-row">
+      <div class="panel">
+        <div class="panel-title">Telemetry Log</div>
+        <div id="telemetry-log"></div>
+      </div>
+      <div class="panel">
+        <div class="panel-title">Serial / Connection</div>
+        <div class="panel-body" style="display:flex;flex-direction:column;gap:8px;">
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button class="btn-default" id="btn-serial" onclick="connectSerial()">Connect Serial</button>
+            <span id="serial-status" style="font-family:var(--mono);font-size:11px;color:var(--text-dim)">NOT CONNECTED</span>
+          </div>
+          <div style="font-family:var(--mono);font-size:10px;color:var(--text-dim);line-height:1.7">
+            Baud: <span style="color:var(--accent)">9600</span>&nbsp; | &nbsp;
+            Format: <span style="color:var(--accent)">CSV</span>&nbsp; | &nbsp;
+            Protocol: <span style="color:var(--accent)">UART</span>
+          </div>
+          <div style="font-family:var(--mono);font-size:10px;color:var(--text-dim)">
+            Packet format: TEAM_ID,MISSION_TIME,PKT#,MODE,STATE,ALT,TEMP,PRES,VOLT,LAT,LON,GALT,SATS,DRATE,ROLL,PITCH,YAW,P_TEMP,P_PRES,P_VOLT,SEP,CHUTE,ERR
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn-default" onclick="injectSimPacket()" style="font-size:10px;padding:4px 10px;">Inject Sim Packet</button>
+            <button class="btn-default" onclick="toggleAutoSim()" id="btn-autosim" style="font-size:10px;padding:4px 10px;">Auto Sim: OFF</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
