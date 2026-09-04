@@ -1,0 +1,13 @@
+{
+  "name": "cansat-ground-control-station",
+  "version": "1.0.0",
+  "description": "Browser-based CanSat telemetry and mission-control dashboard",
+  "private": true,
+  "scripts": {
+    "check": "node --check telemetry.js && node --check script.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

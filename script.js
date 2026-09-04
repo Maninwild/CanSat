@@ -2,6 +2,7 @@
 // GLOBAL APP STATE
 // ─────────────────────────────────────────────
 const MAX_POINTS = 80;
+const { csvCell, parsePacket } = window.TelemetryUtils;
 let running = false;
 let simInterval = null;
 let autoSimOn = false;
@@ -332,36 +333,8 @@ function updateUI(d) {
 }
 
 // ─────────────────────────────────────────────
-// PACKET PROCESSING STRATEGIES
+// PACKET PROCESSING
 // ─────────────────────────────────────────────
-function parsePacket(raw) {
-  const f = raw.trim().split(',');
-  if (f.length < 23) return null;
-  return {
-    teamid: f[0], mtime: f[1],
-    alt:    parseFloat(f[5]) || 0,
-    temp:   parseFloat(f[6]) || 25,
-    pres:   parseFloat(f[7]) || 101.3,
-    volt:   parseFloat(f[8]) || 3.7,
-    lat:    parseFloat(f[9]) || 28.6139,
-    lon:    parseFloat(f[10]) || 77.2090,
-    galt:   parseFloat(f[11]) || 0,
-    sats:   parseInt(f[12]) || 0,
-    drate:  parseFloat(f[13]) || 0,
-    roll:   parseFloat(f[14]) || 0,
-    pitch:  parseFloat(f[15]) || 0,
-    yaw:    parseFloat(f[16]) || 0,
-    p_temp: parseFloat(f[17]) || 25,
-    p_pres: parseFloat(f[18]) || 101.3,
-    p_volt: parseFloat(f[19]) || 3.7,
-    sep:    f[20] === '1',
-    chute:  f[21] === '1',
-    err:    f[22] || '0000',
-    mode:   f[3] || 'IDLE',
-    state:  f[4] || 'PRE-LAUNCH'
-  };
-}
-
 function ingestPacket(raw) {
   const d = parsePacket(raw);
   if (!d) { errPackets++; return; }
@@ -376,7 +349,13 @@ function ingestPacket(raw) {
   const line = `[${t}] PKT#${packetCount} ALT=${d.alt.toFixed(1)} T=${d.temp.toFixed(1)} P=${d.pres.toFixed(2)} DRATE=${d.drate.toFixed(2)} ERR=${d.err}`;
   addLogLine(line);
 
-  csvRows.push(`${d.teamid},${d.mtime},${packetCount},${d.mode},${d.state},${d.alt.toFixed(2)},${d.temp.toFixed(2)},${d.pres.toFixed(3)},${d.volt.toFixed(2)},${d.lat.toFixed(6)},${d.lon.toFixed(6)},${d.galt.toFixed(2)},${d.sats},${d.drate.toFixed(2)},${d.roll.toFixed(2)},${d.pitch.toFixed(2)},${d.yaw.toFixed(2)},${d.p_temp.toFixed(2)},${d.p_pres.toFixed(3)},${d.p_volt.toFixed(2)},${d.sep?1:0},${d.chute?1:0},${d.err}`);
+  csvRows.push([
+    d.teamid, d.mtime, packetCount, d.mode, d.state, d.alt.toFixed(2),
+    d.temp.toFixed(2), d.pres.toFixed(3), d.volt.toFixed(2), d.lat.toFixed(6),
+    d.lon.toFixed(6), d.galt.toFixed(2), d.sats, d.drate.toFixed(2),
+    d.roll.toFixed(2), d.pitch.toFixed(2), d.yaw.toFixed(2), d.p_temp.toFixed(2),
+    d.p_pres.toFixed(3), d.p_volt.toFixed(2), d.sep ? 1 : 0, d.chute ? 1 : 0, d.err
+  ].map(csvCell).join(','));
 }
 
 function addLogLine(txt) {
@@ -385,7 +364,7 @@ function addLogLine(txt) {
   const el = document.getElementById('telemetry-log');
   const div = document.createElement('div');
   div.className = 'log-line';
-  div.innerHTML = txt;
+  div.textContent = txt;
   el.appendChild(div);
   if (el.children.length > 100) el.removeChild(el.firstChild);
   el.scrollTop = el.scrollHeight;
@@ -493,7 +472,7 @@ function resetPackets() {
   chartData.alt.length = 0; chartData.temp.length = 0;
   chartData.pres.length = 0; chartData.drate.length = 0; chartData.volt.length = 0;
   Object.values(charts).forEach(c => c.update());
-  document.getElementById('telemetry-log').innerHTML = '';
+  document.getElementById('telemetry-log').replaceChildren();
   gpsPath.length = 0;
   setStatus('Packet counter and buffers reset.', 'warn');
 }
@@ -519,22 +498,40 @@ function logCmd(msg, cls='') {
   setStatus(msg, cls === 'danger' ? 'danger' : cls === 'warn' ? 'warn' : 'ok');
 }
 
-function cmdSeparate() {
+async function sendSerialCommand(command, label, level) {
+  if (!serialPort?.writable) {
+    logCmd(`${label} NOT SENT — SERIAL NOT CONNECTED`, 'danger');
+    return false;
+  }
+
+  const writer = serialPort.writable.getWriter();
+  try {
+    await writer.write(new TextEncoder().encode(`${command}\n`));
+    logCmd(`${label} SENT`, level);
+    return true;
+  } catch (error) {
+    logCmd(`${label} FAILED — ${error.message}`, 'danger');
+    return false;
+  } finally {
+    writer.releaseLock();
+  }
+}
+
+async function cmdSeparate() {
   if (!confirm('Confirm: Execute MANUAL SEPARATION?')) return;
-  logCmd('CMD MANUAL SEPARATION SENT', 'warn');
+  await sendSerialCommand('CMD,SEPARATE', 'CMD MANUAL SEPARATION', 'warn');
 }
-function cmdParachute() {
+async function cmdParachute() {
   if (!confirm('⚠ Confirm: Deploy EMERGENCY PARACHUTE?')) return;
-  logCmd('CMD EMERGENCY PARACHUTE DEPLOY', 'danger');
+  await sendSerialCommand('CMD,PARACHUTE', 'CMD EMERGENCY PARACHUTE', 'danger');
 }
-function cmdRedundant() {
+async function cmdRedundant() {
   if (!confirm('⚠⚠ Confirm: REDUNDANT ACTIVATION? This is a critical command.')) return;
-  logCmd('CMD REDUNDANT ACTIVATION SENT', 'danger');
+  await sendSerialCommand('CMD,REDUNDANT', 'CMD REDUNDANT ACTIVATION', 'danger');
 }
-function cmdAbort() {
+async function cmdAbort() {
   if (!confirm('ABORT MISSION — are you sure?')) return;
-  stopTelemetry();
-  logCmd('MISSION ABORT COMMANDED', 'danger');
+  if (await sendSerialCommand('CMD,ABORT', 'MISSION ABORT', 'danger')) stopTelemetry();
 }
 
 // ─────────────────────────────────────────────
@@ -543,8 +540,10 @@ function cmdAbort() {
 function exportCSV() {
   const header = 'TEAM_ID,MISSION_TIME,PKT_COUNT,MODE,STATE,ALT,TEMP,PRESSURE,VOLTAGE,LAT,LON,GPS_ALT,SATS,DESCENT_RATE,ROLL,PITCH,YAW,P_TEMP,P_PRES,P_VOLT,SEPARATION,PARACHUTE,ERROR_CODE\n';
   const blob = new Blob([header + csvRows.join('\n')], {type:'text/csv'});
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  const objectUrl = URL.createObjectURL(blob);
+  const a = document.createElement('a'); a.href = objectUrl;
   a.download = 'cansat_telemetry_' + Date.now() + '.csv'; a.click();
+  URL.revokeObjectURL(objectUrl);
   setStatus('CSV exported: ' + csvRows.length + ' packets.', 'ok');
 }
 
@@ -558,42 +557,70 @@ function exportGraph() {
 // ─────────────────────────────────────────────
 // WEB SERIAL LINK PROTOCOLS
 // ─────────────────────────────────────────────
-let serialPort = null, serialReader = null;
+let serialPort = null, serialReader = null, serialReadTask = null;
 
 async function connectSerial() {
   if (!('serial' in navigator)) {
     setStatus('Web Serial API not supported in this browser.', 'danger');
     return;
   }
+  if (serialPort) {
+    await disconnectSerial();
+    return;
+  }
   try {
     serialPort = await navigator.serial.requestPort();
     await serialPort.open({ baudRate: 9600 });
+    document.getElementById('btn-serial').textContent = 'Disconnect Serial';
     document.getElementById('serial-status').textContent = 'CONNECTED';
     document.getElementById('serial-status').style.color = 'var(--ok)';
     setStatus('Serial port connected.', 'ok');
-    readSerial();
+    serialReadTask = readSerial();
   } catch (e) {
+    serialPort = null;
     setStatus('Serial connection failed: ' + e.message, 'danger');
   }
 }
 
 async function readSerial() {
-  const decoder = new TextDecoderStream();
-  serialPort.readable.pipeTo(decoder.writable);
-  serialReader = decoder.readable.getReader();
+  const decoder = new TextDecoder();
+  serialReader = serialPort.readable.getReader();
   let buf = '';
-  while (true) {
-    try {
+  try {
+    while (serialPort) {
       const { value, done } = await serialReader.read();
       if (done) break;
-      buf += value;
+      buf += decoder.decode(value, { stream: true });
       let nl;
       while ((nl = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, nl).trim();
         buf = buf.slice(nl + 1);
         if (running && line) ingestPacket(line);
       }
-    } catch { break; }
+    }
+  } catch (error) {
+    if (serialPort) setStatus('Serial read failed: ' + error.message, 'danger');
+  } finally {
+    serialReader?.releaseLock();
+    serialReader = null;
+  }
+}
+
+async function disconnectSerial() {
+  const port = serialPort;
+  serialPort = null;
+  try {
+    if (serialReader) await serialReader.cancel();
+    if (serialReadTask) await serialReadTask;
+    if (port) await port.close();
+  } catch (error) {
+    setStatus('Serial disconnect warning: ' + error.message, 'warn');
+  } finally {
+    document.getElementById('btn-serial').textContent = 'Connect Serial';
+    document.getElementById('serial-status').textContent = 'NOT CONNECTED';
+    document.getElementById('serial-status').style.color = 'var(--text-dim)';
+    serialReadTask = null;
+    setStatus('Serial port disconnected.', 'warn');
   }
 }
 
@@ -606,7 +633,7 @@ async function loadCameras() {
   try {
     const devices = await navigator.mediaDevices.enumerateDevices();
     const sel = document.getElementById('camera-select');
-    sel.innerHTML = '';
+    sel.replaceChildren();
     devices.filter(d => d.kind === 'videoinput').forEach((d, i) => {
       const opt = document.createElement('option');
       opt.value = d.deviceId; opt.textContent = d.label || 'Camera ' + (i+1);
@@ -650,4 +677,9 @@ document.addEventListener('DOMContentLoaded', () => {
   drawHorizon(0, 0, 0);
   loadCameras();
   updateUI(latest);
+});
+
+window.addEventListener('pagehide', () => {
+  stopCamera();
+  if (serialReader) void serialReader.cancel();
 });
